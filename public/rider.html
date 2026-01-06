@@ -1,20 +1,77 @@
 <!DOCTYPE html>
 <html>
+
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rider App | Try & Buy</title>
     <style>
-        body { font-family: -apple-system, sans-serif; background: #121212; color: white; padding: 20px; }
-        .card { background: #1e1e1e; border-radius: 12px; padding: 20px; margin-bottom: 20px; border: 1px solid #333; }
-        .item-row { display: flex; align-items: center; justify-content: space-between; background: #2a2a2a; padding: 12px; margin: 8px 0; border-radius: 8px; }
-        .label { font-size: 0.85em; color: #aaa; margin-bottom: 5px; display: block; }
-        .btn { width: 100%; padding: 15px; border-radius: 8px; border: none; font-weight: bold; cursor: pointer; font-size: 1rem; }
-        .btn-settle { background: #008060; color: white; margin-top: 15px; }
-        .btn-settle:disabled { background: #444; color: #888; }
-        input[type="checkbox"] { width: 22px; height: 22px; accent-color: #008060; }
-        .info-box { border-left: 4px solid #008060; padding-left: 10px; margin-bottom: 15px; }
+        body {
+            font-family: -apple-system, sans-serif;
+            background: #121212;
+            color: white;
+            padding: 20px;
+        }
+
+        .card {
+            background: #1e1e1e;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid #333;
+        }
+
+        .item-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #2a2a2a;
+            padding: 12px;
+            margin: 8px 0;
+            border-radius: 8px;
+        }
+
+        .label {
+            font-size: 0.85em;
+            color: #aaa;
+            margin-bottom: 5px;
+            display: block;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 15px;
+            border-radius: 8px;
+            border: none;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 1rem;
+        }
+
+        .btn-settle {
+            background: #008060;
+            color: white;
+            margin-top: 15px;
+        }
+
+        .btn-settle:disabled {
+            background: #444;
+            color: #888;
+        }
+
+        input[type="checkbox"] {
+            width: 22px;
+            height: 22px;
+            accent-color: #008060;
+        }
+
+        .info-box {
+            border-left: 4px solid #008060;
+            padding-left: 10px;
+            margin-bottom: 15px;
+        }
     </style>
 </head>
+
 <body>
     <h1>Delivery Settlement</h1>
     <div id="rider-list">Loading active trips...</div>
@@ -34,9 +91,11 @@
                 }
 
                 list.innerHTML = orders.map(o => {
+                    // Update: items are now flat in o.items
                     tripData[o.name] = {
                         id: o.id,
-                        invIds: o.lineItems.nodes.map(i => i.variant.inventoryItem.id)
+                        invIds: o.items.map(i => i.inventoryItemId),
+                        items: o.items // Keep full item data for price calc
                     };
 
                     return `
@@ -48,15 +107,22 @@
                             
                             <p style="font-size:0.9em; margin-bottom:15px;">
                                 Select items the customer <b>ACCEPTED (KEPT)</b>. 
-                                Unselected items will be marked as <b>REJECTED</b> and returned to store stock.
+                                Unselected items will be marked as <b>REJECTED</b>.
                             </p>
 
-                            ${o.lineItems.nodes.map(item => `
+                            ${o.items.map(item => `
                                 <div class="item-row">
-                                    <span>${item.title}</span>
-                                    <input type="checkbox" class="check-${o.name}" data-inv="${item.variant.inventoryItem.id}">
+                                    <span>
+                                        <span style="font-size:0.8em; color:#aaa; margin-right:5px;">[${item.type}]</span>
+                                        ${item.title} <b style="margin-left:5px;">$${Number(item.price).toFixed(2)}</b>
+                                    </span>
+                                    <input type="checkbox" class="check-${o.name}" data-inv="${item.inventoryItemId}" onchange="updateTotal('${o.name}')">
                                 </div>
                             `).join('')}
+
+                            <div style="text-align:right; font-size:1.2em; margin:15px 0; font-weight:bold;">
+                                Total to Collect: <span id="total-${o.name}">$0.00</span>
+                            </div>
 
                             <button class="btn btn-settle" id="btn-${o.name}" onclick="confirmSettlement('${o.name}')">
                                 Complete Delivery
@@ -68,6 +134,22 @@
                 console.error(err);
                 document.getElementById('rider-list').innerHTML = "Connection Error.";
             }
+        }
+
+        function updateTotal(orderName) {
+            const checkboxes = document.querySelectorAll(`.check-${CSS.escape(orderName)}`);
+            const data = tripData[orderName];
+            let total = 0;
+
+            checkboxes.forEach(cb => {
+                if (cb.checked) {
+                    const id = cb.getAttribute('data-inv');
+                    const item = data.items.find(i => i.inventoryItemId === id);
+                    if (item) total += Number(item.price);
+                }
+            });
+
+            document.getElementById(`total-${orderName}`).innerText = '$' + total.toFixed(2);
         }
 
         async function confirmSettlement(orderName) {
@@ -84,7 +166,10 @@
                 else rejected.push(id);
             });
 
-            if (!confirm(`Finalize: ${kept.length} Sold, ${rejected.length} Returned?`)) return;
+            // Get current total for confirmation message
+            const currentTotal = document.getElementById(`total-${orderName}`).innerText;
+
+            if (!confirm(`Finalize Settlement?\n\nSold: ${kept.length} items (${currentTotal})\nReturned: ${rejected.length} items`)) return;
 
             btn.disabled = true;
             btn.innerText = "Processing Inventory...";
@@ -96,7 +181,7 @@
                     body: JSON.stringify({
                         orderId: data.id,
                         keptItemIds: kept,
-                        returnedItemIds: rejected // These move from Rider -> Store
+                        returnedItemIds: rejected
                     })
                 });
 
@@ -104,7 +189,7 @@
                     btn.innerText = "✅ Transaction Complete";
                     setTimeout(() => {
                         document.getElementById(`card-${orderName}`).remove();
-                        if(document.querySelectorAll('.card').length === 0) location.reload();
+                        if (document.querySelectorAll('.card').length === 0) location.reload();
                     }, 1500);
                 } else {
                     alert("Sync Error. Please check Shopify admin stock.");
@@ -120,4 +205,5 @@
         loadTrips();
     </script>
 </body>
+
 </html>
